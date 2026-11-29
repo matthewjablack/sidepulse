@@ -35,7 +35,8 @@ def needs_you_program(color: str) -> str:
 
 
 def done_program(color: str) -> str:
-    return f"{OFF}\n{color} {color} 500ms pulse\n{OFF}"
+    # Three pulses (~2 s): a single 500 ms blip was too easy to miss.
+    return f"{OFF}\n{color} {color} 450ms pulse\n{OFF} 200ms none\nrepeat 3"
 
 
 def attention_state(status, now) -> str | None:
