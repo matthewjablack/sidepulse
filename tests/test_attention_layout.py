@@ -8,7 +8,7 @@ from sidepulse.models import AgentMode, AgentStatus
 
 NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
 BLUE, MAGENTA, WHITE = "#0050FF", "#FF00A0", "#B0B0B0"
-GREY = "#101418"
+GREY = "#020305"
 
 
 def status(agent_id, origin, mode, age=0, provider="claude"):
@@ -39,7 +39,7 @@ def test_needs_you_and_done_left_in_source_colour_working_grey_right():
     ], now=NOW)
     base, line1, line2, repeat = program.splitlines()
     assert base.split() == ["#000C26", MAGENTA, WHITE, "#000000", "#000000", "#000000", GREY, GREY]
-    assert line1 == "0:#FF0000 500ms pulse; 6:#405070 1.6s pulse; 7:#405070 1.6s pulse"
+    assert line1 == "0:#FF0000 500ms pulse; 6:#0C1420 1.6s pulse; 7:#0C1420 1.6s pulse"
     assert line2 == "0:#FF0000 500ms pulse" and repeat == "repeat"
     assert_firmware_parses(program)
 
