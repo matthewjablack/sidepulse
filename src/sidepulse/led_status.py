@@ -482,6 +482,21 @@ def attention_source_color(status) -> str:
     return ATTENTION_TERMINAL
 
 
+CLAUDE_IDLE_REMINDER = "Claude is waiting for your input"
+
+
+def attention_needs_you(status) -> bool:
+    """Narrower than WAITING_FOR_INPUT: idle reminders and drafted questions are just "done"."""
+    message = (status.message or "").strip()
+    if status.event_name == "Notification" and message == CLAUDE_IDLE_REMINDER:
+        return False  # Claude's 60s idle nudge after a finished turn, not a permission prompt
+    if status.event_name == "Stop" and message:
+        # Only a question at the very end asks you; questions inside a drafted message don't.
+        # ponytail: a question followed by a closing line now reads as done (steady, not red).
+        return message.rstrip(" -*_`>\n").endswith("?")
+    return True
+
+
 def _dim(color: str, factor: float = 0.1) -> str:
     rgb = [round(int(color[i:i + 2], 16) * factor) for i in (1, 3, 5)]
     return "#" + "".join(f"{value:02X}" for value in rgb)
@@ -495,6 +510,8 @@ def attention_program(statuses, *, now=None, brightness: int | float = 255) -> s
     asks, dones, working = [], [], []
     for status in sorted(statuses, key=lambda item: item.agent_id):  # stable positions
         state = display_state_for_mode(status.mode)
+        if state == LedDisplayState.ASK and not attention_needs_you(status):
+            state = LedDisplayState.DONE
         if state == LedDisplayState.ASK:
             asks.append(attention_source_color(status))
         elif state == LedDisplayState.DONE and status.age_seconds(now) <= ATTENTION_DONE_LINGER_SECONDS:

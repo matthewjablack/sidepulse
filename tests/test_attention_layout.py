@@ -10,9 +10,10 @@ NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
 BLUE, GREEN, WHITE = "#0050FF", "#00FF40", "#B0B0B0"
 
 
-def status(agent_id, origin, mode, age=0, provider="claude"):
+def status(agent_id, origin, mode, age=0, provider="claude", event="x", message=None):
     return AgentStatus(provider=provider, agent_id=agent_id, display_name=agent_id, mode=mode,
-                       updated_at=NOW - timedelta(seconds=age), event_name="x", origin=origin)
+                       updated_at=NOW - timedelta(seconds=age), event_name=event, origin=origin,
+                       message=message)
 
 
 def assert_firmware_parses(program):
@@ -71,3 +72,21 @@ def test_working_breathes_in_source_colour():
     assert base.split()[6:] == ["#000A03", "#070707"]  # green, white (grouped by colour)
     assert pulses == "6:#00661A 1.6s pulse; 7:#464646 1.6s pulse"
     assert_firmware_parses(program)
+
+
+def test_idle_reminder_and_drafted_questions_are_done_not_red():
+    waiting = AgentMode.WAITING_FOR_INPUT
+    program = attention_program([
+        status("a", "Claude Code CLI", waiting, event="Notification",
+               message="Claude is waiting for your input"),
+        status("b", "Codex UI", waiting, provider="codex", event="Stop",
+               message="Draft: Is this supported? Does the offer apply?  Thank you.  ---  "),
+        status("c", "Codex UI", waiting, provider="codex", event="Stop",
+               message="Drafted it. Want me to send it?"),
+        status("d", "Claude Code CLI", waiting, event="Notification",
+               message="Claude needs your permission to use Bash"),
+    ], now=NOW)
+    base = program.splitlines()[0].split()
+    # c and d still flash red (dim green / dim white base); a and b are steady done.
+    assert base[:4] == ["#00260A", "#1A1A1A", WHITE, GREEN]
+    assert program.splitlines()[1] == "0:#FF0000 500ms pulse; 1:#FF0000 500ms pulse"
