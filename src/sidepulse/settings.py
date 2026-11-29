@@ -408,7 +408,7 @@ class AgentMonitorSettings:
     phone_session_sync: dict[str, bool] = field(default_factory=dict)
     antigravity_access_explained: bool = False
     dark_hours: DarkHours = field(default_factory=DarkHours)
-    led_layout: str = "aggregate"  # or "app-split" (see led_status.app_split_program)
+    led_layout: str = "aggregate"  # or "attention" (see led_status.attention_program)
 
     def transcript_enabled(self, provider: str) -> bool:
         if provider == "codex":
@@ -1045,7 +1045,7 @@ def load_settings(path: Path | None = None) -> AgentMonitorSettings:
     return AgentMonitorSettings(
         antigravity_access_explained=_bool_setting(data.get("antigravity_access_explained"), False),
         dark_hours=DarkHours.from_dict(data.get("dark_hours")),
-        led_layout="app-split" if data.get("led_layout") == "app-split" else "aggregate",
+        led_layout="attention" if data.get("led_layout") in ("attention", "app-split") else "aggregate",
         show_menu_bar_icon=_bool_setting(data.get("show_menu_bar_icon"), True),
         phone_session_sync={
             key: value for key, value in phone_session_sync.items()

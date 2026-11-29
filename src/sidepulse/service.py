@@ -10,7 +10,7 @@ import threading
 from .battery import program_for_battery
 from .daemon_runtime import DaemonRuntime
 from .device_writer import DeviceWriteError, write_led_program, normalize_led_text, validate_led_text
-from .led_status import app_split_program, apply_brightness, led_count_for_target, program_for_agent_mode
+from .led_status import attention_program, apply_brightness, led_count_for_target, program_for_agent_mode
 from .relay import (
     RelayConfig,
     listen_for_status_updates,
@@ -193,8 +193,8 @@ class SidePulseService:
                     led_count=led_count_for_target(candidate.target),
                     brightness=settings.brightness_for_device(device_id),
                 )
-            elif settings.led_layout == "app-split" and led_count_for_target(candidate.target) == 8 and (
-                program := app_split_program(
+            elif settings.led_layout == "attention" and led_count_for_target(candidate.target) == 8 and (
+                program := attention_program(
                     snapshot.statuses + snapshot.stale_statuses,
                     brightness=settings.brightness_for_device(device_id),
                 )

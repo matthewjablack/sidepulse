@@ -456,23 +456,29 @@ class AgentLedController:
         return result
 
 
-# App-split layout (8-LED Pro): LEDs 0-5 = T3 / everything else, LEDs 6-7 = Codex app.
-# Position says which app, colour/motion says state. Opt in with settings led_layout="app-split".
-SPLIT_T3_BLUE = "#0060FF"
-SPLIT_CODEX_MAGENTA = "#FF00A0"
-SPLIT_DONE_GREEN = "#00C040"
-SPLIT_ASK_RED = "#FF1800"
-SPLIT_DONE_LINGER_SECONDS = 120.0
-SPLIT_ZONES = (("t3", range(0, 6)), ("codex", range(6, 8)))
+# Attention layout (8-LED Pro). Colour only marks sessions you must act on:
+# needs-you (red flash over dim source colour) and done (steady source colour) pack left,
+# working sessions are anonymous grey breathers packed right.
+# Source colour = which window to open: blue T3, magenta Codex app, white terminal.
+# Opt in with settings led_layout="attention".
+ATTENTION_T3 = "#0050FF"
+ATTENTION_CODEX_APP = "#FF00A0"
+ATTENTION_TERMINAL = "#B0B0B0"
+ATTENTION_RED = "#FF0000"  # pure red; #FF1800 reads orange on the Pro
+ATTENTION_WORKING_BASE = "#101418"
+ATTENTION_WORKING_PEAK = "#405070"
+ATTENTION_DONE_LINGER_SECONDS = 120.0
 
 
-def split_zone(status) -> str:
-    # ponytail: the relay strips origin labels, so remote sessions count as T3;
-    # forward `origin` in bridge_update if a remote Codex app ever needs its own zone.
+def attention_source_color(status) -> str:
     origin = status.origin or ""
-    if status.provider == "codex" and "T3" not in origin and not origin.startswith("relay-"):
-        return "codex"
-    return "t3"
+    # ponytail: the relay strips origin labels, so remote sessions count as T3;
+    # forward a short app token in bridge_update if remote terminals need white.
+    if "T3" in origin or origin.startswith("relay-"):
+        return ATTENTION_T3
+    if origin.startswith("Codex UI"):
+        return ATTENTION_CODEX_APP
+    return ATTENTION_TERMINAL
 
 
 def _dim(color: str, factor: float = 0.1) -> str:
@@ -480,40 +486,39 @@ def _dim(color: str, factor: float = 0.1) -> str:
     return "#" + "".join(f"{value:02X}" for value in rgb)
 
 
-def app_split_program(statuses, *, now=None, brightness: int | float = 255) -> str | None:
-    """One LED per session, grouped by app and sorted by urgency. None when nothing to show."""
+def attention_program(statuses, *, now=None, brightness: int | float = 255) -> str | None:
+    """Needs-you and done sessions left in source colour, working sessions grey on the right."""
     from datetime import datetime, timezone
 
     now = now or datetime.now(timezone.utc)
-    lanes: dict[str, list[tuple[int, str]]] = {"t3": [], "codex": []}
-    for status in statuses:
+    asks, dones, working = [], [], 0
+    for status in sorted(statuses, key=lambda item: item.agent_id):  # stable positions
         state = display_state_for_mode(status.mode)
-        if state == LedDisplayState.IDLE:
-            continue
-        if state == LedDisplayState.DONE and status.age_seconds(now) > SPLIT_DONE_LINGER_SECONDS:
-            continue
-        rank = {LedDisplayState.ASK: 0, LedDisplayState.WORKING: 1, LedDisplayState.DONE: 2}[state]
-        lanes[split_zone(status)].append((rank, status.agent_id))
-    if not any(lanes.values()):
+        if state == LedDisplayState.ASK:
+            asks.append(attention_source_color(status))
+        elif state == LedDisplayState.DONE and status.age_seconds(now) <= ATTENTION_DONE_LINGER_SECONDS:
+            dones.append(attention_source_color(status))
+        elif state == LedDisplayState.WORKING:
+            working += 1
+    if not (asks or dones or working):
         return None
 
     base = ["#000000"] * 8  # firmware rejects "off" inside a colour list
-    blinks: list[str] = []
-    pulses: list[str] = []
-    for zone, leds in SPLIT_ZONES:
-        work = SPLIT_CODEX_MAGENTA if zone == "codex" else SPLIT_T3_BLUE
-        for led, (rank, _agent) in zip(leds, sorted(lanes[zone])):
-            if rank == 0:
-                blinks.append(f"{led}:{SPLIT_ASK_RED} 500ms pulse")
-            elif rank == 1:
-                base[led] = _dim(work)
-                pulses.append(f"{led}:{work} 1.2s pulse")
-            else:
-                base[led] = SPLIT_DONE_GREEN
+    flashes, pulses = [], []
+    for led, color in enumerate(asks[:8]):
+        base[led] = _dim(color, 0.15)
+        flashes.append(f"{led}:{ATTENTION_RED} 500ms pulse")
+    left = min(len(asks), 8)
+    for led, color in enumerate(dones[:8 - left], start=left):
+        base[led] = color
+    left = min(left + len(dones), 8)
+    for led in range(max(left, 8 - working), 8):
+        base[led] = ATTENTION_WORKING_BASE
+        pulses.append(f"{led}:{ATTENTION_WORKING_PEAK} 1.6s pulse")
     lines = [" ".join(base)]
-    if blinks or pulses:
-        lines.append("; ".join(pulses + blinks))
-        if blinks:
-            lines.append("; ".join(blinks))  # second red flash
+    if flashes or pulses:
+        lines.append("; ".join(flashes + pulses))
+        if flashes:
+            lines.append("; ".join(flashes))  # second red flash
         lines.append("repeat")
     return apply_brightness("\n".join(lines), brightness)
