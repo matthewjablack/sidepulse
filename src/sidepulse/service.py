@@ -208,7 +208,8 @@ class SidePulseService:
                     led_count=led_count_for_target(candidate.target),
                     brightness=settings.brightness_for_device(device_id),
                 )
-            elif settings.led_layout == "attention" and led_count_for_target(candidate.target) == 8 and (
+            elif not dark_hours and settings.led_layout == "attention" and led_count_for_target(candidate.target) == 8 and (
+                # Dark Hours alerts that are allowed through use the plain alert animation, not the full layout.
                 program := attention_program(
                     snapshot.statuses + snapshot.stale_statuses,
                     brightness=settings.brightness_for_device(device_id),
