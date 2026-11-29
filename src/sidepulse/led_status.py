@@ -454,3 +454,66 @@ class AgentLedController:
         self.last_error = None
         self.last_target = result.target
         return result
+
+
+# App-split layout (8-LED Pro): LEDs 0-5 = T3 / everything else, LEDs 6-7 = Codex app.
+# Position says which app, colour/motion says state. Opt in with settings led_layout="app-split".
+SPLIT_T3_BLUE = "#0060FF"
+SPLIT_CODEX_MAGENTA = "#FF00A0"
+SPLIT_DONE_GREEN = "#00C040"
+SPLIT_ASK_RED = "#FF1800"
+SPLIT_DONE_LINGER_SECONDS = 120.0
+SPLIT_ZONES = (("t3", range(0, 6)), ("codex", range(6, 8)))
+
+
+def split_zone(status) -> str:
+    # ponytail: the relay strips origin labels, so remote sessions count as T3;
+    # forward `origin` in bridge_update if a remote Codex app ever needs its own zone.
+    origin = status.origin or ""
+    if status.provider == "codex" and "T3" not in origin and not origin.startswith("relay-"):
+        return "codex"
+    return "t3"
+
+
+def _dim(color: str, factor: float = 0.1) -> str:
+    rgb = [round(int(color[i:i + 2], 16) * factor) for i in (1, 3, 5)]
+    return "#" + "".join(f"{value:02X}" for value in rgb)
+
+
+def app_split_program(statuses, *, now=None, brightness: int | float = 255) -> str | None:
+    """One LED per session, grouped by app and sorted by urgency. None when nothing to show."""
+    from datetime import datetime, timezone
+
+    now = now or datetime.now(timezone.utc)
+    lanes: dict[str, list[tuple[int, str]]] = {"t3": [], "codex": []}
+    for status in statuses:
+        state = display_state_for_mode(status.mode)
+        if state == LedDisplayState.IDLE:
+            continue
+        if state == LedDisplayState.DONE and status.age_seconds(now) > SPLIT_DONE_LINGER_SECONDS:
+            continue
+        rank = {LedDisplayState.ASK: 0, LedDisplayState.WORKING: 1, LedDisplayState.DONE: 2}[state]
+        lanes[split_zone(status)].append((rank, status.agent_id))
+    if not any(lanes.values()):
+        return None
+
+    base = ["#000000"] * 8  # firmware rejects "off" inside a colour list
+    blinks: list[str] = []
+    pulses: list[str] = []
+    for zone, leds in SPLIT_ZONES:
+        work = SPLIT_CODEX_MAGENTA if zone == "codex" else SPLIT_T3_BLUE
+        for led, (rank, _agent) in zip(leds, sorted(lanes[zone])):
+            if rank == 0:
+                blinks.append(f"{led}:{SPLIT_ASK_RED} 500ms pulse")
+            elif rank == 1:
+                base[led] = _dim(work)
+                pulses.append(f"{led}:{work} 1.2s pulse")
+            else:
+                base[led] = SPLIT_DONE_GREEN
+    lines = [" ".join(base)]
+    if blinks or pulses:
+        lines.append("; ".join(pulses + blinks))
+        if blinks:
+            lines.append("; ".join(blinks))  # second red flash
+        lines.append("repeat")
+    return apply_brightness("\n".join(lines), brightness)
