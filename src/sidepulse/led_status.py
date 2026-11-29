@@ -458,15 +458,16 @@ class AgentLedController:
 
 # Attention layout (8-LED Pro). Colour only marks sessions you must act on:
 # needs-you (red flash over dim source colour) and done (steady source colour) pack left,
-# working sessions are anonymous grey breathers packed right.
+# working sessions breathe dimly in their source colour, packed right.
 # Source colour = which window to open: blue T3, magenta Codex app, white terminal.
 # Opt in with settings led_layout="attention".
 ATTENTION_T3 = "#0050FF"
 ATTENTION_CODEX_APP = "#FF00A0"
 ATTENTION_TERMINAL = "#B0B0B0"
 ATTENTION_RED = "#FF0000"  # pure red; #FF1800 reads orange on the Pro
-ATTENTION_WORKING_BASE = "#020305"
-ATTENTION_WORKING_PEAK = "#0C1420"  # faint: brighter grey reads as white (terminal done)
+# Working breathes in its source colour, dim (peak 40%), so steady full-bright done still stands out.
+ATTENTION_WORKING_BASE_FACTOR = 0.04
+ATTENTION_WORKING_PEAK_FACTOR = 0.4
 ATTENTION_DONE_LINGER_SECONDS = 120.0
 
 
@@ -487,11 +488,11 @@ def _dim(color: str, factor: float = 0.1) -> str:
 
 
 def attention_program(statuses, *, now=None, brightness: int | float = 255) -> str | None:
-    """Needs-you and done sessions left in source colour, working sessions grey on the right."""
+    """Needs-you and done left in source colour; working breathes dimly in source colour on the right."""
     from datetime import datetime, timezone
 
     now = now or datetime.now(timezone.utc)
-    asks, dones, working = [], [], 0
+    asks, dones, working = [], [], []
     for status in sorted(statuses, key=lambda item: item.agent_id):  # stable positions
         state = display_state_for_mode(status.mode)
         if state == LedDisplayState.ASK:
@@ -499,7 +500,7 @@ def attention_program(statuses, *, now=None, brightness: int | float = 255) -> s
         elif state == LedDisplayState.DONE and status.age_seconds(now) <= ATTENTION_DONE_LINGER_SECONDS:
             dones.append(attention_source_color(status))
         elif state == LedDisplayState.WORKING:
-            working += 1
+            working.append(attention_source_color(status))
     if not (asks or dones or working):
         return None
 
@@ -512,9 +513,10 @@ def attention_program(statuses, *, now=None, brightness: int | float = 255) -> s
     for led, color in enumerate(dones[:8 - left], start=left):
         base[led] = color
     left = min(left + len(dones), 8)
-    for led in range(max(left, 8 - working), 8):
-        base[led] = ATTENTION_WORKING_BASE
-        pulses.append(f"{led}:{ATTENTION_WORKING_PEAK} 1.6s pulse")
+    shown = sorted(working)[:8 - left]  # grouped by colour
+    for led, color in zip(range(8 - len(shown), 8), shown):
+        base[led] = _dim(color, ATTENTION_WORKING_BASE_FACTOR)
+        pulses.append(f"{led}:{_dim(color, ATTENTION_WORKING_PEAK_FACTOR)} 1.6s pulse")
     lines = [" ".join(base)]
     if flashes or pulses:
         lines.append("; ".join(flashes + pulses))
