@@ -7,7 +7,7 @@ off the tray's "Forward sessions" for that phone to avoid duplicate patterns.
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .led_status import (
     ATTENTION_CODEX_APP,
@@ -54,13 +54,17 @@ def attention_state(status, now) -> str | None:
     return None
 
 
+NEEDS_YOU_SECONDS = 60.0
+
+
 class PhoneAttention:
     def __init__(self, send=None):
         self.send = send or _send_async
         self.seen: dict[str, str | None] | None = None
+        self.alarm_until: datetime | None = None  # a needs-you flash is playing until then
 
-    def sync(self, statuses, links, *, now=None) -> tuple[str, str | None] | None:
-        """Returns the (program, title) pushed this tick, if any."""
+    def sync(self, statuses, links, *, now=None) -> tuple[str | None, str | None] | None:
+        """Returns the (program, title) pushed this tick, if any. program None = notify only."""
         now = now or datetime.now(timezone.utc)
         current = {}
         for status in statuses:
@@ -71,36 +75,56 @@ class PhoneAttention:
         if previous is None or not links:
             return None  # first pass only seeds state; never replay old sessions
 
-        push = None
+        asks, dones, answered = [], [], False
         for key, (state, status) in sorted(current.items()):
             before = previous.get(key)
             if state == before:
                 continue
             color = phone_source_color(status)
             if state == "ask" and color:
-                push = (needs_you_program(color), f"{_app(color)} needs you: {status.display_name}")
-                break  # most important; one program per tick
-            if state == "done" and color and status.age_seconds(now) <= DONE_FRESH_SECONDS:
-                push = (done_program(color), None)
-            elif before == "ask" and push is None and not any(v[0] == "ask" for v in current.values()):
-                push = (OFF, None)  # answered: stop the flashing early
-        if push:
-            for link in links:
-                self.send(link, *push)
+                asks.append((color, status))
+            elif state == "done" and color and status.age_seconds(now) <= DONE_FRESH_SECONDS:
+                dones.append((color, status))
+            elif before == "ask":
+                answered = True
+        alarm = self.alarm_until is not None and now < self.alarm_until
+        still_asking = any(value[0] == "ask" for value in current.values())
+
+        if asks:
+            color, status = asks[0]
+            push = (needs_you_program(color), _title(asks, "needs you"))
+            self.alarm_until = now + timedelta(seconds=NEEDS_YOU_SECONDS)
+        elif dones:
+            color, _status = dones[0]
+            # Never let a finish hide a needs-you alarm: notify only while it is flashing.
+            push = (None if alarm and still_asking else done_program(color), _title(dones, "done"))
+        elif answered and not still_asking:
+            push = (OFF, None)  # answered: stop the flashing early, silently
+            self.alarm_until = None
+        else:
+            return None
+        for link in links:
+            self.send(link, *push)
         return push
+
+
+def _title(events, verb: str) -> str:
+    color, status = events[0]
+    more = f" (+{len(events) - 1} more)" if len(events) > 1 else ""
+    return f"{_app(color)} {verb}: {status.display_name}{more}"
 
 
 def _app(color: str) -> str:
     return "Codex" if color == ATTENTION_CODEX_APP else "T3"
 
 
-def _send_async(link, program: str, title: str | None) -> None:
+def _send_async(link, program: str | None, title: str | None) -> None:
     from .links import LinkError, send_ios_program
 
     def run():
         try:
-            # A visible alert makes iOS wake the app for needs-you; done stays silent.
-            send_ios_program(link, program, title=title)
+            # Alert + default sound so the phone vibrates; a silent clear has neither.
+            send_ios_program(link, program, title=title, sound="default" if title else None)
         except (LinkError, OSError) as exc:
             print(f"sidepulse service: phone attention push failed: {exc}")
 

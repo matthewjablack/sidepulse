@@ -371,6 +371,7 @@ def send_ios_program(
     title: str | None = None,
     message: str | None = None,
     data: dict[str, object] | None = None,
+    sound: str | None = None,
 ) -> str:
     clean_title = title.strip() if title else ""
     clean_message = message.strip() if message else ""
@@ -387,6 +388,8 @@ def send_ios_program(
         if clean_message:
             alert["body"] = clean_message
         aps["alert"] = alert
+        if sound:
+            aps["sound"] = sound  # iOS only vibrates for alerts that play a sound
 
     payload: dict[str, object] = {"data": custom_data}
     if link.platform == "android":

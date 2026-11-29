@@ -32,7 +32,7 @@ def test_pushes_only_needs_you_done_and_answered():
                 status("cx", "Codex UI", AgentMode.WORKING)], ["phone"], now=NOW)
     phone.sync([status("t3", "Claude in T3 Code", AgentMode.WORKING),
                 status("cx", "Codex UI", AgentMode.COMPLETED)], ["phone"], now=NOW)
-    assert sent[-1] == (done_program(GREEN), None)
+    assert sent[-1] == (done_program(GREEN), "Codex done: cx")
     assert len(sent) == 3  # working changes never push
 
 
@@ -48,7 +48,26 @@ def test_skips_relayed_terminal_and_idle_reminders():
     ], ["phone"], now=NOW)
     # Relayed (remote pushes its own) and terminal sessions are skipped; Claude's idle
     # reminder counts as done, so it is one quick blue flash, never the red alarm.
-    assert sent == [("phone", done_program(BLUE), None)]
+    assert sent == [("phone", done_program(BLUE), "T3 done: idle")]
+
+
+def test_done_never_hides_a_needs_you_alarm():
+    sent = []
+    phone = PhoneAttention(send=lambda link, program, title: sent.append((program, title)))
+    ask = status("a", "Claude in T3 Code", AgentMode.WAITING_FOR_INPUT, event="PermissionRequest")
+    phone.sync([status("a", "Claude in T3 Code", AgentMode.WORKING),
+                status("b", "Codex UI", AgentMode.WORKING),
+                status("c", "Codex UI", AgentMode.WORKING)], ["phone"], now=NOW)
+    phone.sync([ask, status("b", "Codex UI", AgentMode.WORKING),
+                status("c", "Codex UI", AgentMode.WORKING)], ["phone"], now=NOW)
+    later = NOW + timedelta(seconds=10)
+    phone.sync([ask, status("b", "Codex UI", AgentMode.COMPLETED, age=-10),
+                status("c", "Codex UI", AgentMode.COMPLETED, age=-10)], ["phone"], now=later)
+    # Notification (with vibration) only; the red flash keeps playing. Two finishes -> one push.
+    assert sent[-1] == (None, "Codex done: b (+1 more)")
+    after_alarm = NOW + timedelta(seconds=90)
+    phone.sync([status("a", "Claude in T3 Code", AgentMode.WORKING)], ["phone"], now=after_alarm)
+    assert sent[-1] == (OFF, None)  # answered
 
 
 def test_programs_parse_on_two_led_dot():
