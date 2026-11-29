@@ -94,6 +94,10 @@ class SidePulseService:
                     self.sync_outputs()
                 except Exception as exc:
                     print(f"sidepulse service: output update failed: {exc}", file=sys.stderr)
+                try:
+                    self.sync_phone_attention()
+                except Exception as exc:
+                    print(f"sidepulse service: phone attention failed: {exc}", file=sys.stderr)
                 self.stop_event.wait(self.poll_seconds)
         finally:
             self.stop_event.set()
@@ -150,6 +154,17 @@ class SidePulseService:
         if self.receiver_signature != (config.server, config.receiver_channel):
             return
         self.program_state.receive_update(sender_identity(config.server, config.receiver_channel), snapshot)
+
+    def sync_phone_attention(self) -> None:
+        if not load_settings().phone_attention:
+            return
+        from .links import load_ios_links
+        from .phone_attention import PhoneAttention
+
+        if not hasattr(self, "phone_attention"):
+            self.phone_attention = PhoneAttention()
+        snapshot = self.monitor.snapshot(include_stale=False)
+        self.phone_attention.sync(snapshot.statuses + snapshot.stale_statuses, load_ios_links())
 
     def sync_outputs(self) -> None:
         with self.output_lock:
