@@ -7,7 +7,7 @@ from sidepulse.led_status import attention_program
 from sidepulse.models import AgentMode, AgentStatus
 
 NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
-BLUE, PURPLE, WHITE = "#0050FF", "#7000FF", "#B0B0B0"
+BLUE, GREEN, WHITE = "#0050FF", "#00FF40", "#B0B0B0"
 
 
 def status(agent_id, origin, mode, age=0, provider="claude"):
@@ -38,7 +38,7 @@ def test_needs_you_and_done_left_in_source_colour_working_grey_right():
     ], now=NOW)
     base, line1, line2, repeat = program.splitlines()
     # d (Claude in T3) and e (Codex in T3) both breathe blue.
-    assert base.split() == ["#000C26", PURPLE, WHITE, "#000000", "#000000", "#000000", "#00030A", "#00030A"]
+    assert base.split() == ["#000C26", GREEN, WHITE, "#000000", "#000000", "#000000", "#00030A", "#00030A"]
     assert line1 == "0:#FF0000 500ms pulse; 6:#002066 1.6s pulse; 7:#002066 1.6s pulse"
     assert line2 == "0:#FF0000 500ms pulse" and repeat == "repeat"
     assert_firmware_parses(program)
@@ -59,7 +59,7 @@ def test_attention_never_dropped_for_working():
     many += [status("z-ask", "Codex UI", AgentMode.BLOCKED_ERROR, provider="codex"),
              status("z-done", "Claude in T3 Code", AgentMode.COMPLETED)]
     base = attention_program(many, now=NOW).splitlines()[0].split()
-    assert base[:2] == ["#110026", BLUE] and base[2:] == ["#00030A"] * 6
+    assert base[:2] == ["#00260A", BLUE] and base[2:] == ["#00030A"] * 6
 
 
 def test_working_breathes_in_source_colour():
@@ -68,6 +68,6 @@ def test_working_breathes_in_source_colour():
         status("b", "Claude", AgentMode.WORKING),
     ], now=NOW)
     base, pulses, _repeat = program.splitlines()
-    assert base.split()[6:] == ["#04000A", "#070707"]  # purple, white (grouped by colour)
-    assert pulses == "6:#2D0066 1.6s pulse; 7:#464646 1.6s pulse"
+    assert base.split()[6:] == ["#000A03", "#070707"]  # green, white (grouped by colour)
+    assert pulses == "6:#00661A 1.6s pulse; 7:#464646 1.6s pulse"
     assert_firmware_parses(program)

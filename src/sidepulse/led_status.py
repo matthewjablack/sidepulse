@@ -459,10 +459,10 @@ class AgentLedController:
 # Attention layout (8-LED Pro). Colour only marks sessions you must act on:
 # needs-you (red flash over dim source colour) and done (steady source colour) pack left,
 # working sessions breathe dimly in their source colour, packed right.
-# Source colour = which window to open: blue T3, purple Codex app, white terminal.
+# Source colour = which window to open: blue T3, green Codex app, white terminal.
 # Opt in with settings led_layout="attention".
 ATTENTION_T3 = "#0050FF"
-ATTENTION_CODEX_APP = "#7000FF"  # purple; magenta #FF00A0 read as red on the Pro
+ATTENTION_CODEX_APP = "#00FF40"  # green; magenta and purple both read as red on the Pro
 ATTENTION_TERMINAL = "#B0B0B0"
 ATTENTION_RED = "#FF0000"  # pure red; #FF1800 reads orange on the Pro
 # Working breathes in its source colour, dim (peak 40%), so steady full-bright done still stands out.
