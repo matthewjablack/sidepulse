@@ -10,7 +10,7 @@ import threading
 from .battery import program_for_battery
 from .daemon_runtime import DaemonRuntime
 from .device_writer import DeviceWriteError, write_led_program, normalize_led_text, validate_led_text
-from .led_status import apply_brightness, led_count_for_target, program_for_agent_mode
+from .led_status import attention_program, apply_brightness, led_count_for_target, program_for_agent_mode
 from .relay import (
     RelayConfig,
     listen_for_status_updates,
@@ -94,6 +94,10 @@ class SidePulseService:
                     self.sync_outputs()
                 except Exception as exc:
                     print(f"sidepulse service: output update failed: {exc}", file=sys.stderr)
+                try:
+                    self.sync_phone_attention()
+                except Exception as exc:
+                    print(f"sidepulse service: phone attention failed: {exc}", file=sys.stderr)
                 self.stop_event.wait(self.poll_seconds)
         finally:
             self.stop_event.set()
@@ -151,6 +155,17 @@ class SidePulseService:
             return
         self.program_state.receive_update(sender_identity(config.server, config.receiver_channel), snapshot)
 
+    def sync_phone_attention(self) -> None:
+        if not load_settings().phone_attention:
+            return
+        from .links import load_ios_links
+        from .phone_attention import PhoneAttention
+
+        if not hasattr(self, "phone_attention"):
+            self.phone_attention = PhoneAttention()
+        snapshot = self.monitor.snapshot(include_stale=False)
+        self.phone_attention.sync(snapshot.statuses + snapshot.stale_statuses, load_ios_links())
+
     def sync_outputs(self) -> None:
         with self.output_lock:
             self._sync_outputs()
@@ -193,6 +208,14 @@ class SidePulseService:
                     led_count=led_count_for_target(candidate.target),
                     brightness=settings.brightness_for_device(device_id),
                 )
+            elif not dark_hours and settings.led_layout == "attention" and led_count_for_target(candidate.target) == 8 and (
+                # Dark Hours alerts that are allowed through use the plain alert animation, not the full layout.
+                program := attention_program(
+                    snapshot.statuses + snapshot.stale_statuses,
+                    brightness=settings.brightness_for_device(device_id),
+                )
+            ):
+                pass
             else:
                 animation = settings.agent_animation(mode)
                 try:

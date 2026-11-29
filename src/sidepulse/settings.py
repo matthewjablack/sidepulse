@@ -408,6 +408,8 @@ class AgentMonitorSettings:
     phone_session_sync: dict[str, bool] = field(default_factory=dict)
     antigravity_access_explained: bool = False
     dark_hours: DarkHours = field(default_factory=DarkHours)
+    led_layout: str = "aggregate"  # or "attention" (see led_status.attention_program)
+    phone_attention: bool = False  # push needs-you/done to linked phones (see phone_attention.py)
 
     def transcript_enabled(self, provider: str) -> bool:
         if provider == "codex":
@@ -882,6 +884,8 @@ class AgentMonitorSettings:
     def to_dict(self) -> dict[str, Any]:
         return {
             "led_display": self.led_display,
+            "led_layout": self.led_layout,
+            "phone_attention": self.phone_attention,
             "show_menu_bar_icon": self.show_menu_bar_icon,
             "dark_hours": {**asdict(self.dark_hours), "weekdays": list(self.dark_hours.weekdays)},
             "antigravity_access_explained": self.antigravity_access_explained,
@@ -1043,6 +1047,8 @@ def load_settings(path: Path | None = None) -> AgentMonitorSettings:
     return AgentMonitorSettings(
         antigravity_access_explained=_bool_setting(data.get("antigravity_access_explained"), False),
         dark_hours=DarkHours.from_dict(data.get("dark_hours")),
+        phone_attention=_bool_setting(data.get("phone_attention"), False),
+        led_layout="attention" if data.get("led_layout") in ("attention", "app-split") else "aggregate",
         show_menu_bar_icon=_bool_setting(data.get("show_menu_bar_icon"), True),
         phone_session_sync={
             key: value for key, value in phone_session_sync.items()

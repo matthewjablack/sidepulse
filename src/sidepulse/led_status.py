@@ -454,3 +454,90 @@ class AgentLedController:
         self.last_error = None
         self.last_target = result.target
         return result
+
+
+# Attention layout (8-LED Pro). Colour only marks sessions you must act on:
+# needs-you (red flash over dim source colour) and done (steady source colour) pack left,
+# working sessions breathe dimly in their source colour, packed right.
+# Source colour = which window to open: blue T3, green Codex app, white terminal.
+# Opt in with settings led_layout="attention".
+ATTENTION_T3 = "#0050FF"
+ATTENTION_CODEX_APP = "#00FF40"  # green; magenta and purple both read as red on the Pro
+ATTENTION_TERMINAL = "#B0B0B0"
+ATTENTION_RED = "#FF0000"  # pure red; #FF1800 reads orange on the Pro
+# Working breathes in its source colour, dim (peak 40%), so steady full-bright done still stands out.
+ATTENTION_WORKING_BASE_FACTOR = 0.04
+ATTENTION_WORKING_PEAK_FACTOR = 0.4
+ATTENTION_DONE_LINGER_SECONDS = 120.0
+
+
+def attention_source_color(status) -> str:
+    origin = status.origin or ""
+    # ponytail: the relay strips origin labels, so remote sessions count as T3;
+    # forward a short app token in bridge_update if remote terminals need white.
+    if "T3" in origin or origin.startswith("relay-"):
+        return ATTENTION_T3
+    if origin.startswith("Codex UI"):
+        return ATTENTION_CODEX_APP
+    return ATTENTION_TERMINAL
+
+
+CLAUDE_IDLE_REMINDER = "Claude is waiting for your input"
+
+
+def attention_needs_you(status) -> bool:
+    """Narrower than WAITING_FOR_INPUT: idle reminders and drafted questions are just "done"."""
+    message = (status.message or "").strip()
+    if status.event_name == "Notification" and message == CLAUDE_IDLE_REMINDER:
+        return False  # Claude's 60s idle nudge after a finished turn, not a permission prompt
+    if status.event_name == "Stop" and message:
+        # Only a question at the very end asks you; questions inside a drafted message don't.
+        # ponytail: a question followed by a closing line now reads as done (steady, not red).
+        return message.rstrip(" -*_`>\n").endswith("?")
+    return True
+
+
+def _dim(color: str, factor: float = 0.1) -> str:
+    rgb = [round(int(color[i:i + 2], 16) * factor) for i in (1, 3, 5)]
+    return "#" + "".join(f"{value:02X}" for value in rgb)
+
+
+def attention_program(statuses, *, now=None, brightness: int | float = 255) -> str | None:
+    """Needs-you and done left in source colour; working breathes dimly in source colour on the right."""
+    from datetime import datetime, timezone
+
+    now = now or datetime.now(timezone.utc)
+    asks, dones, working = [], [], []
+    for status in sorted(statuses, key=lambda item: item.agent_id):  # stable positions
+        state = display_state_for_mode(status.mode)
+        if state == LedDisplayState.ASK and not attention_needs_you(status):
+            state = LedDisplayState.DONE
+        if state == LedDisplayState.ASK:
+            asks.append(attention_source_color(status))
+        elif state == LedDisplayState.DONE and status.age_seconds(now) <= ATTENTION_DONE_LINGER_SECONDS:
+            dones.append(attention_source_color(status))
+        elif state == LedDisplayState.WORKING:
+            working.append(attention_source_color(status))
+    if not (asks or dones or working):
+        return None
+
+    base = ["#000000"] * 8  # firmware rejects "off" inside a colour list
+    flashes, pulses = [], []
+    for led, color in enumerate(asks[:8]):
+        base[led] = _dim(color, 0.15)
+        flashes.append(f"{led}:{ATTENTION_RED} 500ms pulse")
+    left = min(len(asks), 8)
+    for led, color in enumerate(dones[:8 - left], start=left):
+        base[led] = color
+    left = min(left + len(dones), 8)
+    shown = sorted(working)[:8 - left]  # grouped by colour
+    for led, color in zip(range(8 - len(shown), 8), shown):
+        base[led] = _dim(color, ATTENTION_WORKING_BASE_FACTOR)
+        pulses.append(f"{led}:{_dim(color, ATTENTION_WORKING_PEAK_FACTOR)} 1.6s pulse")
+    lines = [" ".join(base)]
+    if flashes or pulses:
+        lines.append("; ".join(flashes + pulses))
+        if flashes:
+            lines.append("; ".join(flashes))  # second red flash
+        lines.append("repeat")
+    return apply_brightness("\n".join(lines), brightness)
