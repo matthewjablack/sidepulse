@@ -21,6 +21,8 @@ from .led_status import (
 RED = "#FF0000"
 DONE_FRESH_SECONDS = 30.0
 OFF = "#000000 #000000"
+# Blue LEDs read dim; the phone uses a lighter blue so done/needs-you are visible at a glance.
+PHONE_BRIGHT = {ATTENTION_T3: "#3C8CFF"}
 
 
 def phone_source_color(status) -> str | None:
@@ -31,12 +33,14 @@ def phone_source_color(status) -> str | None:
 
 def needs_you_program(color: str) -> str:
     # ~1 s per cycle, 60 cycles, then holds the final off line.
+    color = PHONE_BRIGHT.get(color, color)
     return f"{OFF}\n{RED} {color} 250ms none\n{color} {RED} 250ms none\n{OFF} 500ms none\nrepeat 60"
 
 
 def done_program(color: str) -> str:
-    # Three pulses (~2 s): a single 500 ms blip was too easy to miss.
-    return f"{OFF}\n{color} {color} 450ms pulse\n{OFF} 200ms none\nrepeat 3"
+    # Solid for 3 s then fade: pulses only peak for an instant and were too faint.
+    color = PHONE_BRIGHT.get(color, color)
+    return f"brightness 255\n{color} {color} 3s none\n{OFF} 800ms ease-out"
 
 
 def attention_state(status, now) -> str | None:
