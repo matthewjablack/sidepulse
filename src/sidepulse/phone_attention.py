@@ -38,9 +38,9 @@ def needs_you_program(color: str) -> str:
 
 
 def done_program(color: str) -> str:
-    # Solid double flash (~1 s): a pulse peaks for an instant (too faint), a 3 s hold felt too long.
+    # Solid 300/200 ms flashes for ~5 s: a pulse peaks for an instant (too faint), a steady hold felt too long.
     color = PHONE_BRIGHT.get(color, color)
-    return f"brightness 255\n{color} {color} 300ms none\n{OFF} 200ms none\n{color} {color} 300ms none\n{OFF}"
+    return f"brightness 255\n{color} {color} 300ms none\n{OFF} 200ms none\nrepeat 10"
 
 
 def attention_state(status, now) -> str | None:
