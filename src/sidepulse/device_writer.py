@@ -94,7 +94,14 @@ def write_normalized_led_program(
     else:
         with device_write_lock(target.parent):
             target.parent.mkdir(parents=True, exist_ok=True)
-            write_text_synced(target, program)
+            try:
+                write_text_synced(target, program)
+            except OSError as exc:
+                if exc.errno == errno.EINVAL:
+                    # macOS stale mount after sleep: repair in the background, never in the write path.
+                    from .stale_mount import schedule_repair
+                    schedule_repair(target, program)
+                raise
     return target
 
 
