@@ -97,40 +97,12 @@ def write_normalized_led_program(
             try:
                 write_text_synced(target, program)
             except OSError as exc:
-                if exc.errno != errno.EINVAL or not remount_stale_volume(target.parent):
-                    raise
-                write_text_synced(target, program)
+                if exc.errno == errno.EINVAL:
+                    # macOS stale mount after sleep: repair in the background, never in the write path.
+                    from .stale_mount import schedule_repair
+                    schedule_repair(target, program)
+                raise
     return target
-
-
-_last_remount: dict[Path, float] = {}
-REMOUNT_COOLDOWN_SECONDS = 60.0
-
-
-def remount_stale_volume(volume: Path, run=None) -> bool:
-    """macOS: after sleep the SD reader can drop the Pro while Finder keeps a stale mount, and
-    every write fails with EINVAL until it is remounted. Force-unmount and mount it again, at
-    most once a minute. Returns True when the volume came back."""
-    import plistlib
-    import subprocess
-    import time
-
-    if sys.platform != "darwin" or not str(volume).startswith("/Volumes/"):
-        return False
-    now = time.monotonic()
-    if now - _last_remount.get(volume, float("-inf")) < REMOUNT_COOLDOWN_SECONDS:
-        return False
-    _last_remount[volume] = now
-    run = run or (lambda *args: subprocess.run(["diskutil", *args], capture_output=True, timeout=30))
-    try:
-        info = run("info", "-plist", str(volume))
-        disk = plistlib.loads(info.stdout)["DeviceIdentifier"]
-        run("unmount", "force", str(volume))
-        mounted = run("mount", disk).returncode == 0
-    except (OSError, SubprocessError, ValueError, KeyError, plistlib.InvalidFileException):
-        return False
-    print(f"sidepulse: remounted stale {volume} ({disk}): {'ok' if mounted else 'failed'}", file=sys.stderr)
-    return mounted
 
 
 @contextmanager
