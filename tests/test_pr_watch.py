@@ -137,7 +137,7 @@ def test_teammate_question_is_asked_even_while_ci_runs(gh):
     gh["view"] = view(ci="", comments=[{"author": {"login": "benny"}, "authorAssociation": "MEMBER",
                                         "createdAt": "2026-11-30T11:00:00Z", "body": "@me ok?"}])
     status, ctx = pr_watch.review_context(URL, "me", None)
-    assert status == "ask" and ctx["talk"] and "Checks: pending" in ctx["text"]
+    assert status == "ask" and ctx["talk"] and ctx["mentions_me"] and "Checks: pending" in ctx["text"]
 
 
 def test_pending_ci_defers_commits_until_capped(gh):
@@ -173,7 +173,26 @@ def test_triage_fallback_without_claude():
     ctx = {"text": "", "talk": False, "new_commits": True, "ci": "green"}
     assert pr_watch.triage("me", ctx, ask=missing)[0]
     assert pr_watch.triage("me", {**ctx, "ci": "failing"}, ask=missing)[0] is False
-    assert pr_watch.triage("me", {**ctx, "ci": "failing", "talk": True}, ask=missing) == (True, "A teammate commented")
+    assert pr_watch.triage("me", {**ctx, "ci": "failing", "talk": True}, ask=missing)[0] is False
+    assert pr_watch.triage("me", {**ctx, "ci": "failing", "mentions_me": True}, ask=missing) == (
+        True, "A teammate mentioned you")
+
+
+def test_notify_survives_one_failed_transport(monkeypatch):
+    import sidepulse.links as links
+    import sidepulse.program_transport as transport
+    sent = []
+    monkeypatch.setattr(links, "load_ios_links", lambda: ["iphone"])
+    monkeypatch.setattr(links, "send_ios_program", lambda link, *a, **k: sent.append(link))
+
+    def pro_down(*a, **k):
+        raise OSError("daemon down")
+    monkeypatch.setattr(transport, "write_daemon_program", pro_down)
+    pr_watch.notify([("t", "b")], phone=True, pro=True)  # phone delivered: no raise
+    assert sent == ["iphone"]
+    monkeypatch.setattr(links, "load_ios_links", lambda: [])
+    with pytest.raises(OSError):
+        pr_watch.notify([("t", "b")], phone=True, pro=True)
 
 
 def test_ci_state():

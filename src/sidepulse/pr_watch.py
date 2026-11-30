@@ -26,7 +26,6 @@ FLASH_REPEATS = 30  # 300 ms on + 200 ms off, about 15 s
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 # Bots and integrations (Linear, Luxor, CodeRabbit, Codex...) comment as NONE; teammates don't.
 TEAM = {"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"}
-EPOCH = "1970-01-01T00:00:00Z"
 PENDING_CAP = timedelta(minutes=30)  # judge anyway if CI never settles
 STATE_PATH = Path.home() / ".local/state/sidepulse/pr-watch.json"
 PR_FIELDS = "url,number,title,repository,author,isDraft,updatedAt"
@@ -92,7 +91,9 @@ def review_context(url: str, me: str, decided: dict | None, pending_since: str |
     mine = [r for r in info["reviews"] if r["author"]["login"] == me and r.get("submittedAt")]
     my_times = [r["submittedAt"] for r in mine] + [c["createdAt"] for c in info["comments"]
                                                      if c["author"]["login"] == me and c.get("createdAt")]
-    since = decided.get("at") or max(my_times, default=EPOCH)
+    # A PR you were only just mentioned in starts a day back, not at the beginning of time.
+    day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = decided.get("at") or max(my_times, default=day_ago)
     # Compare commit SHAs, not commit dates: a commit made earlier can be pushed later.
     base = decided.get("sha") or next((r["commit"]["oid"] for r in reversed(mine) if r.get("commit")), None)
     head = info["headRefOid"]
@@ -129,6 +130,7 @@ def review_context(url: str, me: str, decided: dict | None, pending_since: str |
     lines.append("New teammate comments since then:\n"
                  + ("\n".join(f"- {a} ({t}): {b[:600]}" for t, a, b in talk) or "none"))
     return "ask", {"sha": head, "at": at, "ci": ci, "new_commits": new_commits, "talk": bool(talk),
+                   "mentions_me": any(f"@{me}".lower() in b.lower() for _, _, b in talk),
                    "text": "\n\n".join(line for line in lines if line)}
 
 
@@ -153,8 +155,8 @@ def triage(me: str, ctx: dict, ask=ask_haiku) -> tuple[bool, str]:
         return ask(me, ctx["text"])
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         print(f"pr-watch: haiku unavailable ({exc}); using the fallback rule", file=sys.stderr)
-        if ctx["talk"]:
-            return True, "A teammate commented"
+        if ctx.get("mentions_me"):
+            return True, "A teammate mentioned you"
         return ctx["new_commits"] and ctx["ci"] == "green", "New commits and checks are green"
 
 
@@ -208,17 +210,28 @@ def tick(state: dict, owner: str, me: str, seeded: bool, context=None, decide=No
 
 
 def notify(events: list[tuple[str, str]], phone: bool, pro: bool) -> None:
+    """Delivers to each transport independently; raises only if nothing got through."""
     title = events[0][0] + (f" (+{len(events) - 1} more)" if len(events) > 1 else "")
     message = "\n".join(body if i == 0 else f"{t}: {body}" for i, (t, body) in enumerate(events))
     print(f"pr-watch: notify {title} | {message}", flush=True)
+    sends = []
     if phone:
         from .links import load_ios_links, send_ios_program
-        for link in load_ios_links():
-            send_ios_program(link, flash_program(2), title=title, message=message, sound="default")
+        sends += [lambda link=link: send_ios_program(link, flash_program(2), title=title, message=message,
+                                                     sound="default") for link in load_ios_links()]
     if pro:
         from .program_transport import write_daemon_program
-        write_daemon_program(flash_program(8), device_path=Path("/Volumes/SidePulse/LEDS.LED"),
-                             hold_seconds=16)
+        sends.append(lambda: write_daemon_program(flash_program(8), device_path=Path("/Volumes/SidePulse/LEDS.LED"),
+                                                  hold_seconds=16))
+    errors = []
+    for send in sends:
+        try:
+            send()
+        except Exception as exc:
+            errors.append(exc)
+            print(f"pr-watch: delivery failed: {exc}", file=sys.stderr, flush=True)
+    if sends and len(errors) == len(sends):
+        raise errors[0]
 
 
 def poll(state: dict, owner: str, me: str, seeded: bool, phone: bool, pro: bool,
