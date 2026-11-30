@@ -26,14 +26,24 @@ def fake_diskutil(info=PRO, unmount=0, mounts=(0,)):
     return run, calls
 
 
-def test_remounts_and_rewrites_after_locked_screen_refusals():
+def test_remounts_after_locked_screen_refusals():
     run, calls = fake_diskutil(mounts=(1, 1, 0))
-    written = []
-    assert stale_mount.repair(TARGET, "#FFC800", run=run, sleep=lambda s: None,
-                              write=lambda p, t: written.append((p, t)))
+    assert stale_mount.repair(TARGET, "#FFC800", run=run, sleep=lambda s: None)
     assert calls[1] == ("unmount", "force", "/Volumes/SidePulse")
     assert calls[2:] == [("mount", "disk4")] * 3
-    assert written == [("#FFC800", TARGET)]
+
+
+def test_gives_up_after_max_attempts(monkeypatch):
+    monkeypatch.setattr(stale_mount, "MOUNT_ATTEMPTS", 3)
+    run, calls = fake_diskutil(mounts=(1, 1, 1))
+    assert not stale_mount.repair(TARGET, "x", run=run, sleep=lambda s: None)
+    assert len(calls) == 5
+
+
+def test_unreadable_disk_info_does_nothing():
+    def run(*args, timeout=10):
+        return SimpleNamespace(stdout=b"not a plist", returncode=1)
+    assert not stale_mount.repair(TARGET, "x", run=run, sleep=lambda s: None)
 
 
 @pytest.mark.parametrize("info,target", [
@@ -43,7 +53,7 @@ def test_remounts_and_rewrites_after_locked_screen_refusals():
 ])
 def test_never_unmounts_anything_but_a_sidepulse_on_the_sd_reader(info, target):
     run, calls = fake_diskutil(info=info)
-    assert not stale_mount.repair(target, "x", run=run, sleep=lambda s: None, write=None)
+    assert not stale_mount.repair(target, "x", run=run, sleep=lambda s: None)
     assert [c[0] for c in calls] == ["info"]
 
 
@@ -58,6 +68,8 @@ def test_schedule_is_one_at_a_time_with_cooldown(monkeypatch):
     monkeypatch.setattr(stale_mount, "_active", set())
     monkeypatch.setattr(stale_mount, "_last_attempt", {})
     started = []
+    assert not stale_mount.schedule_repair(TARGET, "x", start=lambda: started.append(1))  # CLI: disabled
+    monkeypatch.setattr(stale_mount, "enabled", True)
     assert stale_mount.schedule_repair(TARGET, "x", start=lambda: started.append(1))
     assert not stale_mount.schedule_repair(TARGET, "x", start=lambda: started.append(1))
     stale_mount._active.clear()

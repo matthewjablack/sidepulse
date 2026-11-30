@@ -4,7 +4,8 @@ After sleep the built-in SD reader can drop the Pro while macOS keeps the old mo
 /Volumes/SidePulse, and every LED write fails with EINVAL until it is remounted. When that
 happens, a background thread checks the volume really is a SidePulse on the SD reader,
 force-unmounts it, and retries mounting it (mounts are refused while the screen is locked, so
-it keeps trying for about 30 minutes). Once mounted, it writes the program that failed.
+it keeps trying for about 30 minutes). The service rewrites the current program on its next tick.
+Only the long-running service enables this: a short CLI process could exit mid-repair.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ COOLDOWN_SECONDS = 60.0
 MOUNT_ATTEMPTS = 60
 MOUNT_RETRY_SECONDS = 30.0
 
+enabled = False
 _lock = threading.Lock()
 _active: set[Path] = set()
 _last_attempt: dict[Path, float] = {}
@@ -33,7 +35,7 @@ def is_stale_sidepulse(info: dict, volume: Path) -> bool:
     """Only ever touch the volume's own mount point, on the SD reader, named like a SidePulse."""
     mount = info.get("MountPoint")
     return (bool(mount) and Path(mount).resolve() == volume.resolve()
-            and info.get("BusProtocol") == "Secure Digital"
+            and "Secure Digital" in str(info.get("BusProtocol") or "")
             and bool(info.get("DeviceIdentifier"))
             and "sidepulse" in (info.get("VolumeName") or volume.name).lower().replace(" ", ""))
 
@@ -41,7 +43,7 @@ def is_stale_sidepulse(info: dict, volume: Path) -> bool:
 def schedule_repair(target: Path, program: str, *, start=None) -> bool:
     """Start one background repair per volume, at most once a minute. Returns True if started."""
     volume = target.parent
-    if sys.platform != "darwin" or volume.parent != Path("/Volumes"):
+    if not enabled or sys.platform != "darwin" or volume.parent != Path("/Volumes"):
         return False
     now = time.monotonic()
     with _lock:
@@ -53,7 +55,7 @@ def schedule_repair(target: Path, program: str, *, start=None) -> bool:
     return True
 
 
-def repair(target: Path, program: str, *, run=diskutil, sleep=time.sleep, write=None) -> bool:
+def repair(target: Path, program: str, *, run=diskutil, sleep=time.sleep) -> bool:
     volume = target.parent
     try:
         try:
@@ -69,11 +71,9 @@ def repair(target: Path, program: str, *, run=diskutil, sleep=time.sleep, write=
         for attempt in range(MOUNT_ATTEMPTS):
             try:
                 if run("mount", disk).returncode == 0:
+                    # No rewrite here: a program captured before a long wait may be stale, and a failed
+                    # write never updates the service's cache, so its next tick writes the current one.
                     _log(f"remounted stale {volume} ({disk}) after {attempt + 1} attempt(s)")
-                    try:
-                        (write or _write)(program, target)
-                    except Exception as exc:  # the service's next change retries anyway
-                        _log(f"rewrite after remount failed: {exc}")
                     return True
             except (OSError, subprocess.SubprocessError):
                 pass
@@ -83,11 +83,6 @@ def repair(target: Path, program: str, *, run=diskutil, sleep=time.sleep, write=
     finally:
         with _lock:
             _active.discard(volume)
-
-
-def _write(program: str, target: Path) -> None:
-    from .device_writer import write_led_program
-    write_led_program(program, device_path=target)
 
 
 def _log(message: str) -> None:

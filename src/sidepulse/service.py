@@ -51,6 +51,8 @@ class SidePulseService:
 
     def run(self) -> int:
         self.install_signal_handlers()
+        from . import stale_mount
+        stale_mount.enabled = True  # only a long-lived process may unmount: a CLI exit would kill the remount
         try:
             self.runtime.start()
             from .program_status import StatusError
