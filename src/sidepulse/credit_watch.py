@@ -36,7 +36,8 @@ def swap_program(led_count: int) -> str:
 
 def balance_dollars(workspace: str, key: str) -> float:
     req = urllib.request.Request(BALANCE_URL, data=json.dumps({"workspace_id": workspace}).encode(),
-                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                                          "User-Agent": "sidepulse-credit-watch"})  # default urllib UA gets 403
     with urllib.request.urlopen(req, timeout=30) as resp:
         return int(json.load(resp)["balances"]["availableBalanceCents"]) / 100
 
