@@ -209,19 +209,20 @@ def tick(state: dict, owner: str, me: str, seeded: bool, context=None, decide=No
     return events
 
 
-def notify(events: list[tuple[str, str]], phone: bool, pro: bool) -> None:
+def notify(events: list[tuple[str, str]], phone: bool, pro: bool, program=None, tag: str = "pr-watch") -> None:
     """Delivers to each transport independently; raises only if nothing got through."""
     title = events[0][0] + (f" (+{len(events) - 1} more)" if len(events) > 1 else "")
     message = "\n".join(body if i == 0 else f"{t}: {body}" for i, (t, body) in enumerate(events))
-    print(f"pr-watch: notify {title} | {message}", flush=True)
+    program = program or flash_program
+    print(f"{tag}: notify {title} | {message}", flush=True)
     sends = []
     if phone:
         from .links import load_ios_links, send_ios_program
-        sends += [lambda link=link: send_ios_program(link, flash_program(2), title=title, message=message,
+        sends += [lambda link=link: send_ios_program(link, program(2), title=title, message=message,
                                                      sound="default") for link in load_ios_links()]
     if pro:
         from .program_transport import write_daemon_program
-        sends.append(lambda: write_daemon_program(flash_program(8), device_path=Path("/Volumes/SidePulse/LEDS.LED"),
+        sends.append(lambda: write_daemon_program(program(8), device_path=Path("/Volumes/SidePulse/LEDS.LED"),
                                                   hold_seconds=16))
     errors = []
     for send in sends:
@@ -229,7 +230,7 @@ def notify(events: list[tuple[str, str]], phone: bool, pro: bool) -> None:
             send()
         except Exception as exc:
             errors.append(exc)
-            print(f"pr-watch: delivery failed: {exc}", file=sys.stderr, flush=True)
+            print(f"{tag}: delivery failed: {exc}", file=sys.stderr, flush=True)
     if sends and len(errors) == len(sends):
         raise errors[0]
 
